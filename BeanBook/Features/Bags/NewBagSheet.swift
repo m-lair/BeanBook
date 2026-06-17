@@ -24,6 +24,11 @@ struct NewBagSheet: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var showCamera = false
 
+    @State private var pendingScan = false
+    @State private var isScanning = false
+    @State private var scanResult: ScannedLabel?
+    @State private var showScanReview = false
+
     @State private var didHydrate = false
     @State private var isDirty = false
     @State private var savedSuccessfully = false
@@ -42,7 +47,8 @@ struct NewBagSheet: View {
                         origin: $origin,
                         imageData: $imageData,
                         photoItem: $photoItem,
-                        showCamera: $showCamera
+                        showCamera: $showCamera,
+                        pendingScan: $pendingScan
                     )
                     CharacteristicsSection(
                         roastLevel: $roastLevel,
@@ -92,7 +98,13 @@ struct NewBagSheet: View {
             .onChange(of: roastedOn) { _, _ in trackDirty() }
             .onChange(of: hasRoastedOn) { _, _ in trackDirty() }
             .onChange(of: notes) { _, _ in trackDirty() }
-            .onChange(of: imageData) { _, _ in trackDirty() }
+            .onChange(of: imageData) { _, newValue in
+                trackDirty()
+                if pendingScan, let newValue {
+                    pendingScan = false
+                    Task { await runScan(on: newValue) }
+                }
+            }
             .onChange(of: photoItem) { _, item in
                 Task { await loadPhoto(item) }
             }
@@ -105,6 +117,55 @@ struct NewBagSheet: View {
                 CameraPicker(imageData: $imageData)
                     .ignoresSafeArea()
             }
+            .sheet(isPresented: $showScanReview) {
+                if let scanResult {
+                    ScanLabelReviewSheet(scanned: scanResult, imageData: imageData) { fields in
+                        applyScanned(fields)
+                    }
+                }
+            }
+            .overlay {
+                if isScanning {
+                    ZStack {
+                        Color.black.opacity(0.12).ignoresSafeArea()
+                        VStack(spacing: 12) {
+                            ProgressView().tint(Theme.accent)
+                            Text("Reading the label…")
+                                .font(Theme.body(13, weight: .semibold))
+                                .foregroundStyle(Theme.ink2)
+                        }
+                        .padding(24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Theme.card)
+                        )
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .motion(Motion.fade, value: isScanning)
+        }
+    }
+
+    // MARK: - Scan
+
+    private func runScan(on data: Data) async {
+        isScanning = true
+        let lines = await LabelOCR.recognizeLines(in: data)
+        scanResult = LabelParser.parse(lines)
+        isScanning = false
+        showScanReview = true
+    }
+
+    private func applyScanned(_ fields: ScannedFields) {
+        if let roaster = fields.roaster { brand = roaster }
+        if let bean = fields.bean { name = bean }
+        if let scannedOrigin = fields.origin { origin = scannedOrigin }
+        if let roast = fields.roast { roastLevel = roast }
+        if let scannedProcess = fields.process { process = scannedProcess }
+        if let notes = fields.notes {
+            let existing = Set(tastingNotes.map { $0.lowercased() })
+            tastingNotes += notes.filter { !existing.contains($0.lowercased()) }
         }
     }
 
@@ -201,6 +262,7 @@ private struct IdentitySection: View {
     @Binding var imageData: Data?
     @Binding var photoItem: PhotosPickerItem?
     @Binding var showCamera: Bool
+    @Binding var pendingScan: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -217,7 +279,8 @@ private struct IdentitySection: View {
                 BagPhotoTile(
                     imageData: $imageData,
                     photoItem: $photoItem,
-                    showCamera: $showCamera
+                    showCamera: $showCamera,
+                    pendingScan: $pendingScan
                 )
                 VStack(alignment: .leading, spacing: 14) {
                     EditorialField(label: "Roaster", placeholder: "Onyx Coffee Lab", text: $brand, serif: false)
@@ -239,17 +302,26 @@ private struct BagPhotoTile: View {
     @Binding var imageData: Data?
     @Binding var photoItem: PhotosPickerItem?
     @Binding var showCamera: Bool
+    @Binding var pendingScan: Bool
     @State private var showLibrary = false
 
     var body: some View {
         Menu {
-            if CameraPicker.isAvailable {
-                Button("Take Photo", systemImage: "camera") {
-                    showCamera = true
-                }
+            // Scan reads the label and pre-fills the form. Camera on device; library in the
+            // Simulator (and for already-shot label photos).
+            Button("Scan label", systemImage: "text.viewfinder") {
+                pendingScan = true
+                if CameraPicker.isAvailable { showCamera = true } else { showLibrary = true }
             }
-            Button("Choose from Library", systemImage: "photo.on.rectangle") {
-                showLibrary = true
+            Section {
+                if CameraPicker.isAvailable {
+                    Button("Take Photo", systemImage: "camera") {
+                        showCamera = true
+                    }
+                }
+                Button("Choose from Library", systemImage: "photo.on.rectangle") {
+                    showLibrary = true
+                }
             }
             if imageData != nil {
                 Button("Remove Photo", systemImage: "trash", role: .destructive) {
