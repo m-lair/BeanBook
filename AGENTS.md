@@ -4,7 +4,7 @@ Guidance for Codex (Codex.ai/code) when working in this repository.
 
 ## Project
 
-**BeanBook** — iOS app for tracking coffee bags and shots. SwiftUI + SwiftData. The iOS target is fully local; there is no backend.
+**BeanBook** — iOS app for tracking coffee bags and shots. SwiftUI + SwiftData. The iOS target is fully local; there is no backend. This repo is the iOS client specifically; a native Android port (`BeanBook-Android`, a separate sibling repo — see `docs/superpowers/plans/completed/2026-06-06-android-port-v1.md`) also exists. `docs/branding.md` and `docs/design.md` are cross-platform law governing both clients.
 
 Read these before making non-trivial changes:
 
